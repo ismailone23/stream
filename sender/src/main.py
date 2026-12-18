@@ -1,3 +1,4 @@
+import atexit
 import json
 import socket
 import sys
@@ -13,6 +14,7 @@ from gi.repository import Gst
 
 CONFIG = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parents[2] / "cameras.yml"
 RECEIVER_TIMEOUT = 3.0  # stop the pipeline if no control packet for this long
+RUNNING = set()  # live pipelines, stopped at exit so shutdown doesn't hang
 
 # gop-size=fps: an IDR every second, so damage from lost packets heals within 1 s.
 # vbv-buffer-size = one frame's bits: NVENC then holds every frame, IDRs included,
@@ -42,12 +44,14 @@ def start(cam, p, receiver):
         host=receiver[0], port=receiver[1], **p,
     ))
     pipeline.set_state(Gst.State.PLAYING)
+    RUNNING.add(pipeline)
     return pipeline
 
 
 def stop(pipeline):
     if pipeline is not None:
         pipeline.set_state(Gst.State.NULL)  # releases the camera
+        RUNNING.discard(pipeline)
 
 
 def serve(cam, profiles):
@@ -87,6 +91,7 @@ def serve(cam, profiles):
 
 if __name__ == "__main__":
     Gst.init(None)
+    atexit.register(lambda: [stop(p) for p in list(RUNNING)])
     cfg = yaml.safe_load(CONFIG.read_text())
     threads = [
         threading.Thread(target=serve, args=(cam, cfg["profiles"]), daemon=True)

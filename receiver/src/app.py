@@ -1,3 +1,4 @@
+import atexit
 import json
 import socket
 import sys
@@ -15,6 +16,7 @@ from window import CameraDashboard
 
 CONFIG = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parents[2] / "cameras.yml"
 HEARTBEAT = 0.5  # seconds between control packets
+RUNNING = []  # pipelines, stopped at exit: a live one calling into Python hangs shutdown
 
 # Lost packets are not waited for: the jitterbuffer gives up after `latency` ms,
 # the decoder conceals the damage, and the sender's 1 s IDR cleans it up.
@@ -44,6 +46,7 @@ def receive(i, host, port, dashboard):
         or Gst.PadProbeReturn.OK,
     )
     pipeline.set_state(Gst.State.PLAYING)
+    RUNNING.append(pipeline)
 
     sent_profile, last_ctrl, last_video = None, 0.0, 0.0
     stat_t, stat_frames, lost_before, size = time.monotonic(), 0, 0, (0, 0)
@@ -87,6 +90,7 @@ def receive(i, host, port, dashboard):
 
 if __name__ == "__main__":
     Gst.init(None)
+    atexit.register(lambda: [p.set_state(Gst.State.NULL) for p in RUNNING])
     cfg = yaml.safe_load(CONFIG.read_text())
     app = QtWidgets.QApplication([])
 
