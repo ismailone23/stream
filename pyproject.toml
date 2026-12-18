@@ -4,10 +4,10 @@ version = "0.1.0"
 description = "A simple video stream python project to learn about TCP/UDP"
 readme = "README.md"
 requires-python = ">=3.12"
+# GStreamer's Python bindings (PyGObject, `import gi`) come from the system:
+#   sudo apt install python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+# and the venv must be created with --system-site-packages (pip can't build PyGObject without dev headers).
 dependencies = [
-    "opencv-python>=4.10.0.84",
-    "numpy>=1.26.4",
-    "requests>=2.31",
     "PySide6>=6.12.1",
     "pyyaml>=6"
 ]
