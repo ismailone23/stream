@@ -9,8 +9,9 @@ import yaml
 
 root = Path(__file__).parents[1]
 sys.path[:0] = [str(root / "receiver" / "src"), str(root / "sender" / "src")]
-import app
+import camera_receiver
 import camera_streamer
+import decoder
 import encoder
 
 PROFILES = {
@@ -22,7 +23,7 @@ PROFILES = {
 def test_streams_and_switches_profile():
     encoder.Gst.init(None)
     atexit.register(encoder.EncoderPipeline.stop_all)
-    atexit.register(app.CameraReceiver.stop_all)
+    atexit.register(decoder.DecoderPipeline.stop_all)
     cfg = yaml.safe_load((root / "cameras.yml").read_text())  # also checks the real config
     cam = {"name": "test", "device": "test", "port": 18888, "profile": "small"}
     cfg.update(host="127.0.0.1", profiles=PROFILES, cameras=[cam])
@@ -35,7 +36,7 @@ def test_streams_and_switches_profile():
         stats=SimpleNamespace(emit=lambda i, s: None),
         status=SimpleNamespace(emit=lambda i, s: None),
     )
-    app.CameraReceiver(0, cam, cfg, dash).start()
+    camera_receiver.CameraReceiver(0, cam, cfg, dash).start()
 
     assert wait_for(lambda: sizes.count((320, 240)) >= 10)
     dash.selected[0] = "big"
