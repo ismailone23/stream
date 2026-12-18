@@ -1,0 +1,22 @@
+# Shared by sender and receiver.
+# host: the sender's IP; the receiver sends control packets there.
+host: 127.0.0.1
+
+# Quality profiles, switchable live from the receiver window.
+# bitrate is in kbps; keep it under ~60% of the link's real throughput.
+profiles:
+  900mhz: { width: 320, height: 240, fps: 10, bitrate: 150 }
+  900mhz-max: { width: 480, height: 360, fps: 15, bitrate: 400 }
+  2.4ghz-low: { width: 640, height: 480, fps: 20, bitrate: 1000 }
+  2.4ghz: { width: 1280, height: 720, fps: 30, bitrate: 4000 }
+
+cameras:
+  - name: Laptop camera
+    device: /dev/video0 # V4L2 device (an int N means /dev/videoN); "test" = synthetic camera
+    port: 8888 # one UDP port per camera
+    profile: 2.4ghz-low
+
+  # - name: Phone
+  #   device: /dev/video2  # once the phone shows up as a webcam
+  #   port: 8889
+  #   profile: 900mhz
