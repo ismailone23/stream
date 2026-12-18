@@ -1,7 +1,6 @@
 """Sender -> UDP/RTP -> receiver over localhost, with the synthetic camera. Needs an NVIDIA GPU."""
 import atexit
 import sys
-import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,11 +20,12 @@ PROFILES = {
 
 def test_streams_and_switches_profile():
     main.Gst.init(None)
-    atexit.register(lambda: [p.set_state(main.Gst.State.NULL) for p in [*app.RUNNING, *main.RUNNING]])
+    atexit.register(main.CameraStreamer.stop_all)
+    atexit.register(app.CameraReceiver.stop_all)
     cfg = yaml.safe_load((root / "cameras.yml").read_text())  # also checks the real config
     cam = {"name": "test", "device": "test", "port": 18888, "profile": "small"}
     cfg.update(host="127.0.0.1", profiles=PROFILES, cameras=[cam])
-    threading.Thread(target=main.serve, args=(cam, cfg), daemon=True).start()
+    main.CameraStreamer(cam, cfg).start()
 
     sizes = []
     dash = SimpleNamespace(
@@ -34,7 +34,7 @@ def test_streams_and_switches_profile():
         stats=SimpleNamespace(emit=lambda i, s: None),
         status=SimpleNamespace(emit=lambda i, s: None),
     )
-    threading.Thread(target=app.receive, args=(0, cam, cfg, dash), daemon=True).start()
+    app.CameraReceiver(0, cam, cfg, dash).start()
 
     assert wait_for(lambda: sizes.count((320, 240)) >= 10)
     dash.selected[0] = "big"
