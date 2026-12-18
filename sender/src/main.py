@@ -32,7 +32,8 @@ def source_for(device):
         return "videotestsrc is-live=true pattern=ball"
     if isinstance(device, int):
         device = f"/dev/video{device}"
-    return f"v4l2src device={device}"
+    # Many webcams halve their fps in dim light for longer exposure; keep the fps fixed.
+    return f"v4l2src device={device} extra-controls=c,exposure_dynamic_framerate=0"
 
 
 def start(cam, p, receiver):
