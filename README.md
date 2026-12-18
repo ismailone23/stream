@@ -29,3 +29,17 @@ python receiver/src/app.py     # on the viewer; both accept a custom yml path as
 
 Video goes over UDP/RTP, one port per camera (open it in the sender's firewall).
 Pick a quality profile per camera from the drop-down in the receiver window.
+
+### Code layout
+
+Each side has one main class that wires things up and service classes that do the work:
+
+| File | Class | Role |
+|---|---|---|
+| `sender/src/main.py` | `SenderApp` | loads `cameras.yml`, runs one `CameraStreamer` per camera |
+| `sender/src/camera_streamer.py` | `CameraStreamer` | control socket; starts/stops the encoder for the receiver |
+| `sender/src/encoder.py` | `EncoderPipeline` | GStreamer: camera → NVENC → RTP/UDP |
+| `receiver/src/app.py` | `ReceiverApp` | loads `cameras.yml`, Qt app, window, one `CameraReceiver` per camera |
+| `receiver/src/camera_receiver.py` | `CameraReceiver` | heartbeat/profile, stats, frames to the window |
+| `receiver/src/decoder.py` | `DecoderPipeline` | GStreamer: RTP/UDP → NVDEC → `QImage` |
+| `receiver/src/window.py` | `CameraDashboard` | the camera grid UI |
