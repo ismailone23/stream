@@ -2,6 +2,22 @@
 # host: the sender's IP; the receiver sends control packets there.
 host: 127.0.0.1
 
+network:
+  mtu: 1200 # max RTP packet bytes; keep under the radio/VPN MTU
+  heartbeat: 0.5 # s between receiver control packets
+  receiver_timeout: 3.0 # s without control packets before the sender stops a camera
+  jitter_latency_ms: 30 # how long the receiver waits for late packets before skipping them
+  receive_buffer: 4194304 # receiver UDP socket buffer, bytes
+
+encoder: # NVENC (nvcudah264enc)
+  preset: p1 # p1 fastest .. p7 best quality
+  tune: ultra-low-latency # ultra-low-latency | low-latency | high-quality
+  keyframe_interval: 1.0 # s between keyframes = longest time to heal after packet loss
+
+window:
+  width: 800
+  height: 600
+
 # Quality profiles, switchable live from the receiver window.
 # bitrate is in kbps; keep it under ~60% of the link's real throughput.
 profiles:
@@ -14,7 +30,9 @@ cameras:
   - name: Laptop camera
     device: /dev/video0 # V4L2 device (an int N means /dev/videoN); "test" = synthetic camera
     port: 8888 # one UDP port per camera
-    profile: 2.4ghz-low
+    profile: 2.4ghz-low # starting profile
+    controls: # V4L2 controls, optional (list them: v4l2-ctl -d /dev/video0 -l)
+      exposure_dynamic_framerate: 0 # stop the camera halving fps in dim light
 
   # - name: Phone
   #   device: /dev/video2  # once the phone shows up as a webcam
