@@ -1,48 +1,102 @@
-import sys
-import cv2
+import json
 import socket
-import pickle
-import struct
-from PySide6 import QtWidgets
+import sys
+import threading
+import time
+from pathlib import Path
+
+import gi
+import yaml
+from PySide6 import QtGui, QtWidgets
+
+gi.require_version("Gst", "1.0")
+from gi.repository import Gio, Gst
 from window import CameraDashboard
-# client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-# client_socket.connect(("192.168.0.139", 8888))
 
-# data = b""
-# payload_size = struct.calcsize("Q")
+CONFIG = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parents[2] / "cameras.yml"
+HEARTBEAT = 0.5  # seconds between control packets
 
-# while True:
-#     while len(data) < payload_size:
-#         packet = client_socket.recv(4 * 1024)
-#         if not packet:
-#             break
-#         data += packet
+# Lost packets are not waited for: the jitterbuffer gives up after `latency` ms,
+# the decoder conceals the damage, and the sender's 1 s IDR cleans it up.
+PIPELINE = (
+    'udpsrc name=src caps="application/x-rtp,media=video,clock-rate=90000,'
+    'encoding-name=H264,payload=96" ! '
+    "rtpjitterbuffer name=jb latency=30 drop-on-latency=true ! "
+    "rtph264depay ! h264parse ! nvh264dec ! videoconvert ! video/x-raw,format=RGBx ! "
+    "appsink name=sink max-buffers=1 drop=true sync=false"
+)
 
-#         if not data:
-#             break
 
-#         packed_msg_size = data[:payload_size]
-#         data = data[payload_size:]
-#         msg_size = struct.unpack("Q", packed_msg_size)[0]
+def receive(i, host, port, dashboard):
+    # One socket: control goes out of it, and the sender replies with video to it.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+    sock.bind(("0.0.0.0", 0))
+    sender = (socket.gethostbyname(host), port)
 
-#         while len(data) < msg_size:
-#             data += client_socket.recv(4 * 1024)
+    pipeline = Gst.parse_launch(PIPELINE)
+    pipeline.get_by_name("src").set_property("socket", Gio.Socket.new_from_fd(sock.fileno()))
+    sink, jb = pipeline.get_by_name("sink"), pipeline.get_by_name("jb")
+    received = [0]  # bytes, counted in the streaming thread
+    pipeline.get_by_name("src").get_static_pad("src").add_probe(
+        Gst.PadProbeType.BUFFER,
+        lambda _pad, info: received.__setitem__(0, received[0] + info.get_buffer().get_size())
+        or Gst.PadProbeReturn.OK,
+    )
+    pipeline.set_state(Gst.State.PLAYING)
 
-#         frame_data = data[:msg_size]
-#         data = data[msg_size:]
-#         frame = pickle.loads(frame_data)
-#         cv2.imshow("Client",frame)
+    sent_profile, last_ctrl, last_video = None, 0.0, 0.0
+    stat_t, stat_frames, lost_before, size = time.monotonic(), 0, 0, (0, 0)
+    while True:
+        now = time.monotonic()
+        profile = dashboard.selected[i]
+        if now - last_ctrl > HEARTBEAT or profile != sent_profile:
+            try:
+                sock.sendto(json.dumps({"profile": profile}).encode(), sender)
+            except OSError as e:
+                dashboard.status.emit(i, f"Cannot reach sender: {e}")
+            sent_profile, last_ctrl = profile, now
+        if now - stat_t >= 1:
+            lost = jb.get_property("stats").get_value("num-lost")
+            dashboard.stats.emit(
+                i, f"{size[0]}x{size[1]}  {stat_frames / (now - stat_t):.0f} fps  "
+                   f"{received[0] * 8 / 1000 / (now - stat_t):.0f} kbps  "
+                   f"lost {lost - lost_before} pkts"
+            )
+            stat_t, stat_frames, lost_before, received[0] = now, 0, lost, 0
+            if now - last_video > 2:
+                dashboard.status.emit(i, f"No video from {host}:{port}")
 
-#         if cv2.waitKey(1) == 13:
-#             break
-#     cv2.destroyAllWindows() 
+        error = pipeline.get_bus().pop_filtered(Gst.MessageType.ERROR)
+        if error:
+            dashboard.status.emit(i, f"Pipeline error: {error.parse_error()[0].message}")
+            pipeline.set_state(Gst.State.NULL)
+            pipeline.set_state(Gst.State.PLAYING)
+
+        sample = sink.emit("try-pull-sample", 100 * Gst.MSECOND)
+        if sample is None:
+            continue
+        caps = sample.get_caps().get_structure(0)
+        w, h = caps.get_value("width"), caps.get_value("height")
+        buf = sample.get_buffer()
+        data = buf.extract_dup(0, buf.get_size())
+        image = QtGui.QImage(data, w, h, len(data) // h, QtGui.QImage.Format_RGBX8888).copy()
+        dashboard.frame_ready.emit(i, image)
+        size, stat_frames, last_video = (w, h), stat_frames + 1, now
+
 
 if __name__ == "__main__":
+    Gst.init(None)
+    cfg = yaml.safe_load(CONFIG.read_text())
     app = QtWidgets.QApplication([])
 
-    widget = CameraDashboard()
-    widget.resize(800,600)
-
+    widget = CameraDashboard(cfg["cameras"], list(cfg["profiles"]))
+    widget.resize(800, 600)
     widget.show()
+
+    for i, cam in enumerate(cfg["cameras"]):
+        threading.Thread(
+            target=receive, args=(i, cfg["host"], cam["port"], widget), daemon=True
+        ).start()
 
     sys.exit(app.exec())
